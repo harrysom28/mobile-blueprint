@@ -1,0 +1,271 @@
+Perfect. Below is a single, unified blueprint that fuses the PRODUCT IDEA + TECH STACK into something you can actually build, explain to developers, and pitch to partners.
+
+Think of this as your BetFuse System Design v1.
+
+⸻
+
+BETFUSE — PRODUCT × STACK INTEGRATION
+
+A simple sports betting app with powerful social and community intelligence.
+
+⸻
+
+1️⃣ WHAT USERS SEE vs WHAT POWERS IT
+
+User Feature	What Powers It (Stack)
+Normal betting UI	React Native + NestJS
+Community pool betting	MongoDB + Redis + BullMQ
+Social feed & sharing	MongoDB + Socket.IO
+Copy betting	Bet snapshot logic + limits engine
+AI bet analysis	Python AI microservice
+Leaderboards & streaks	Redis + background jobs
+
+
+⸻
+
+2️⃣ HIGH-LEVEL SYSTEM ARCHITECTURE
+
+📱 React Native App
+   |
+   | REST + WebSockets
+   v
+🧠 NestJS Backend (TypeScript)
+   |
+   |-- MongoDB (Mongoose)
+   |-- Redis (cache, limits, leaderboards)
+   |-- BullMQ (jobs)
+   |-- Socket.IO (real-time)
+   |
+   |-- Odds Provider APIs
+   |-- Payment Gateways
+   |
+   |-- AI Service (FastAPI, Python)
+
+
+⸻
+
+3️⃣ CORE FEATURES — BUILT WITH THE STACK
+
+⸻
+
+A. STANDARD BETTING (SPORTYBET FEEL)
+
+Flow
+	1.	Odds fetched from provider
+	2.	Stored in MongoDB
+	3.	Cached in Redis
+	4.	User places bet
+	5.	Odds snapshot saved with bet
+	6.	Settlement via background job
+
+Tech
+	•	NestJS controllers (bets)
+	•	MongoDB: bets, matches, odds
+	•	BullMQ: bet settlement
+	•	Redis: odds caching
+
+⸻
+
+B. COMMUNITY POOL BETTING (SIGNATURE FEATURE)
+
+User Flow
+	1.	User creates pool from bet slip
+	2.	Pool stored with rules
+	3.	Others join & contribute
+	4.	Pool auto-locks at deadline
+	5.	Bet placed as one unit
+	6.	Winnings shared automatically
+
+Tech Mapping
+	•	MongoDB:
+	•	pools
+	•	pool_contributions
+	•	Redis:
+	•	live pool amount
+	•	join limits
+	•	Socket.IO:
+	•	live updates
+	•	countdown
+	•	BullMQ:
+	•	pool close
+	•	payout distribution
+
+⸻
+
+C. SOCIAL FEED (WHATSAPP BEHAVIOR, OWNED)
+
+What Users Post
+	•	Bet slips
+	•	Pool invites
+	•	Win cards
+	•	Opinions
+
+How It’s Built
+	•	MongoDB: feed_posts
+	•	Bet slips stored as references (not images)
+	•	Socket.IO pushes new posts
+	•	React Native renders feed
+
+Important
+
+Win cards are system-generated → trust.
+
+⸻
+
+D. FOLLOW & COPY BETTING
+
+Flow
+	1.	User follows a bettor
+	2.	Bettor shares slip
+	3.	Copy button creates new slip
+	4.	Stake auto-adjusted
+	5.	Limits checked
+	6.	Bet placed
+
+Tech
+	•	MongoDB: followers
+	•	Copy logic inside NestJS service
+	•	Redis:
+	•	daily copy limits
+	•	abuse prevention
+
+⸻
+
+E. AI BET ANALYSIS (GUIDANCE, NOT PREDICTION)
+
+When AI Runs
+	•	Bet slip created
+	•	Pool created
+	•	Slip shared to feed
+
+Process
+	1.	Slip sent to AI service
+	2.	AI evaluates:
+	•	number of legs
+	•	odds quality
+	•	market popularity
+	3.	AI returns:
+	•	Risk score
+	•	Win range label
+	•	Warnings
+
+Tech
+	•	Python FastAPI AI service
+	•	Cached via Redis
+	•	Stored in MongoDB (ai_analysis_logs)
+
+⸻
+
+F. LEADERBOARDS & STREAKS
+
+Logic
+	•	Bets settle → stats update
+	•	ROI calculated
+	•	Streak updated
+	•	Leaderboards refreshed
+
+Tech
+	•	BullMQ scheduled jobs
+	•	Redis sorted sets
+	•	MongoDB for persistence
+
+⸻
+
+4️⃣ DATABASE DESIGN (MONGOOSE-ALIGNED)
+
+Key Collections
+
+users
+wallets
+matches
+odds
+bets
+pools
+pool_contributions
+feed_posts
+followers
+transactions
+leaderboards
+ai_analysis_logs
+
+Each bet or pool stores immutable snapshots of odds → legal & trust-safe.
+
+⸻
+
+5️⃣ REAL-TIME EXPERIENCE (WHY IT FEELS ALIVE)
+
+Powered by Socket.IO:
+	•	Pool funding updates
+	•	Pool closing countdown
+	•	Feed updates
+	•	Copy bet notifications
+	•	Win announcements
+
+This is what makes young bettors stay.
+
+⸻
+
+6️⃣ PAYMENTS & WALLET FLOW
+	•	Paystack / Flutterwave
+	•	Wallet ledger system
+	•	Escrow model for bets
+	•	Automatic payouts
+	•	Full transaction history
+
+Built entirely inside NestJS services.
+
+⸻
+
+7️⃣ SECURITY & CONTROL (CRITICAL)
+	•	JWT auth (phone + OTP)
+	•	Rate limiting (Redis)
+	•	Copy bet caps
+	•	Pool size caps
+	•	Device binding
+	•	Anti-fraud rules baked into services
+
+⸻
+
+8️⃣ MVP DEVELOPMENT PHASES
+
+Phase 1 (Core Betting)
+	•	Auth
+	•	Wallet
+	•	Odds
+	•	Bets
+
+Phase 2 (Social & Pools)
+	•	Feed
+	•	Pool betting
+	•	Copy betting
+	•	Leaderboards
+
+Phase 3 (AI & Optimization)
+	•	AI analysis
+	•	Risk indicators
+	•	Smart suggestions
+
+⸻
+
+9️⃣ WHY THIS COMBINATION WORKS
+	•	Product is simple
+	•	Stack is mature
+	•	Social layer is organic
+	•	AI is assistive
+	•	Community pools create emotional lock-in
+
+This is not theory — it’s buildable and monetizable.
+
+⸻
+
+NEXT (VERY STRATEGIC) STEP
+
+I recommend we now do one of these deeply:
+
+1️⃣ Exact MongoDB schema (models + fields)
+2️⃣ Community pool payout & edge cases
+3️⃣ AI scoring rules (math + thresholds)
+4️⃣ House edge & monetization design
+5️⃣ 30–60–90 day dev execution plan
+
+Pick the number — we go surgical.
