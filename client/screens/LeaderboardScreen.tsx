@@ -14,6 +14,7 @@ import { Avatar } from "@/components/Avatar";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { Spacing, BorderRadius, BrandColors } from "@/constants/theme";
+import { getApiUrl } from "@/lib/query-client";
 import type { User } from "@shared/schema";
 
 const TIMEFRAMES = ["Today", "Week", "Month", "All Time"];
@@ -27,7 +28,17 @@ export default function LeaderboardScreen() {
   const [timeframe, setTimeframe] = useState("Week");
 
   const { data: leaderboard = [], isLoading, refetch, isRefetching } = useQuery<User[]>({
-    queryKey: ["/api/leaderboard"],
+    queryKey: ["/api/leaderboard", timeframe],
+    queryFn: async () => {
+      const baseUrl = getApiUrl();
+      const url = new URL("/api/leaderboard", baseUrl);
+      url.searchParams.set("timeframe", timeframe);
+      const response = await fetch(url.toString(), {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to fetch leaderboard");
+      return await response.json();
+    },
   });
 
   const getRankColor = (rank: number) => {

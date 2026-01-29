@@ -1,6 +1,9 @@
+import "dotenv/config";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
+import { createProxyMiddleware } from "http-proxy-middleware";
 import { registerRoutes } from "./routes";
+import "./db"; // Initialize MongoDB connection
 import * as fs from "fs";
 import * as path from "path";
 
@@ -16,6 +19,19 @@ declare module "http" {
 function setupCors(app: express.Application) {
   app.use((req, res, next) => {
     const origins = new Set<string>();
+    const origin = req.header("origin");
+
+    // Allow local development origins
+    if (process.env.NODE_ENV === "development") {
+      origins.add("http://localhost:8082");
+      origins.add("http://localhost:19006");
+      origins.add("http://127.0.0.1:8082");
+      origins.add("http://127.0.0.1:19006");
+      // Allow all localhost origins in development
+      if (origin && (origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:"))) {
+        origins.add(origin);
+      }
+    }
 
     if (process.env.REPLIT_DEV_DOMAIN) {
       origins.add(`https://${process.env.REPLIT_DEV_DOMAIN}`);
@@ -26,8 +42,6 @@ function setupCors(app: express.Application) {
         origins.add(`https://${d.trim()}`);
       });
     }
-
-    const origin = req.header("origin");
 
     if (origin && origins.has(origin)) {
       res.header("Access-Control-Allow-Origin", origin);
@@ -167,11 +181,31 @@ function configureExpoAndLanding(app: express.Application) {
 
   log("Serving static Expo files with dynamic manifest routing");
 
+  // Proxy Expo dev server requests to Expo's dev server (for web development)
+  if (process.env.NODE_ENV === "development") {
+    app.use(
+      ["/client", "/_expo", "/static", "/@", "/node_modules"],
+      createProxyMiddleware({
+        target: "http://localhost:8082",
+        changeOrigin: true,
+        ws: true,
+        logLevel: "silent",
+      }),
+    );
+  }
+
   app.use((req: Request, res: Response, next: NextFunction) => {
+    // Allow API routes through
     if (req.path.startsWith("/api")) {
       return next();
     }
 
+    // Allow Expo dev server bundle requests through (for web development)
+    if (req.path.startsWith("/client/") || req.path.startsWith("/_expo/") || req.path.startsWith("/static/")) {
+      return next();
+    }
+
+    // Only handle root and manifest for native platforms
     if (req.path !== "/" && req.path !== "/manifest") {
       return next();
     }
@@ -210,9 +244,11 @@ function setupErrorHandler(app: express.Application) {
     const status = error.status || error.statusCode || 500;
     const message = error.message || "Internal Server Error";
 
-    res.status(status).json({ message });
-
-    throw err;
+    // Ensure we always return JSON, not HTML
+    if (!res.headersSent) {
+      res.status(status).json({ error: message });
+    }
+    // Don't throw - it causes unhandled promise rejection
   });
 }
 
@@ -228,14 +264,8 @@ function setupErrorHandler(app: express.Application) {
   setupErrorHandler(app);
 
   const port = parseInt(process.env.PORT || "5000", 10);
-  server.listen(
-    {
-      port,
-      host: "0.0.0.0",
-      reusePort: true,
-    },
-    () => {
-      log(`express server serving on port ${port}`);
-    },
-  );
+  const host = process.env.HOST || "127.0.0.1";
+  server.listen(port, host, () => {
+    log(`express server serving on port ${port}`);
+  });
 })();

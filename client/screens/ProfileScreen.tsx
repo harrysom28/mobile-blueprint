@@ -1,10 +1,13 @@
 import React from "react";
-import { View, StyleSheet, ScrollView, Pressable, Alert } from "react-native";
+import { View, StyleSheet, ScrollView, Pressable, Alert, ActivityIndicator } from "react-native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { useQuery } from "@tanstack/react-query";
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
@@ -14,6 +17,10 @@ import { Avatar } from "@/components/Avatar";
 import { useTheme } from "@/hooks/useTheme";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { Spacing, BorderRadius, BrandColors } from "@/constants/theme";
+import { apiRequest } from "@/lib/query-client";
+import { formatCurrency } from "@/utils/currency";
+import type { ProfileStackParamList } from "@/navigation/ProfileStackNavigator";
+import type { Bet, User } from "@shared/schema";
 
 export default function ProfileScreen() {
   const { theme } = useTheme();
@@ -21,6 +28,26 @@ export default function ProfileScreen() {
   const tabBarHeight = useBottomTabBarHeight();
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuthContext();
+  const navigation = useNavigation<NativeStackNavigationProp<ProfileStackParamList>>();
+
+  // Fetch followers and following counts
+  const { data: followers = [] } = useQuery<User[]>({
+    queryKey: ["/api/followers", user?.id],
+    enabled: !!user?.id,
+  });
+
+  const { data: following = [] } = useQuery<User[]>({
+    queryKey: ["/api/following", user?.id],
+    enabled: !!user?.id,
+  });
+
+  // Fetch recent bets
+  const { data: recentBets = [], isLoading: betsLoading } = useQuery<Bet[]>({
+    queryKey: ["/api/bets", user?.id],
+    enabled: !!user?.id,
+  });
+
+  const recentBetsList = recentBets.slice(0, 5); // Show last 5 bets
 
   const handleLogout = () => {
     Alert.alert(
@@ -73,6 +100,37 @@ export default function ProfileScreen() {
               </View>
             ) : null}
           </View>
+
+          {/* Followers/Following Counts */}
+          <View style={styles.socialStats}>
+            <Pressable
+              style={styles.socialStat}
+              onPress={() => {
+                if (!user?.id) return;
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                navigation.navigate("FollowersList", { userId: user.id });
+              }}
+            >
+              <ThemedText style={styles.socialStatValue}>{followers.length}</ThemedText>
+              <ThemedText style={[styles.socialStatLabel, { color: theme.textSecondary }]}>
+                Followers
+              </ThemedText>
+            </Pressable>
+            <View style={[styles.socialDivider, { backgroundColor: theme.border }]} />
+            <Pressable
+              style={styles.socialStat}
+              onPress={() => {
+                if (!user?.id) return;
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                navigation.navigate("FollowingList", { userId: user.id });
+              }}
+            >
+              <ThemedText style={styles.socialStatValue}>{following.length}</ThemedText>
+              <ThemedText style={[styles.socialStatLabel, { color: theme.textSecondary }]}>
+                Following
+              </ThemedText>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.balanceCard}>
@@ -81,7 +139,7 @@ export default function ProfileScreen() {
               Wallet Balance
             </ThemedText>
             <ThemedText style={[styles.balanceAmount, { color: BrandColors.primary }]}>
-              ${(user?.walletBalance || 0).toFixed(2)}
+              {formatCurrency(user?.walletBalance || 0)}
             </ThemedText>
           </Card>
         </View>
@@ -98,11 +156,97 @@ export default function ProfileScreen() {
           ))}
         </View>
 
+        {/* Recent Bets Section */}
+        <View style={styles.section}>
+          <ThemedText style={styles.sectionTitle}>Recent Bets</ThemedText>
+          {betsLoading ? (
+            <Card elevation={1} style={styles.loadingCard}>
+              <ActivityIndicator size="small" color={BrandColors.primary} />
+            </Card>
+          ) : recentBetsList.length > 0 ? (
+            <Card elevation={1} style={styles.betsCard}>
+              {recentBetsList.map((bet) => {
+                const isWon = bet.status === "won" || bet.result === "won";
+                const isLost = bet.status === "lost" || bet.result === "lost";
+                const isPending = bet.status === "pending";
+
+                return (
+                  <Pressable
+                    key={bet.id}
+                    style={styles.recentBetItem}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      navigation.navigate("BetDetail", { betId: bet.id });
+                    }}
+                  >
+                    <View style={styles.recentBetLeft}>
+                      <View style={[
+                        styles.recentBetStatusDot,
+                        { backgroundColor: isPending ? BrandColors.accent : isWon ? BrandColors.primary : BrandColors.error }
+                      ]} />
+                      <View style={styles.recentBetInfo}>
+                        <ThemedText style={styles.recentBetOdds}>
+                          {bet.totalOdds.toFixed(2)}x
+                        </ThemedText>
+                        <ThemedText style={[styles.recentBetDate, { color: theme.textSecondary }]}>
+                          {new Date(bet.createdAt).toLocaleDateString()}
+                        </ThemedText>
+                      </View>
+                    </View>
+                    <View style={styles.recentBetRight}>
+                      <ThemedText style={[styles.recentBetStake, { color: theme.textSecondary }]}>
+                        {formatCurrency(bet.stake)}
+                      </ThemedText>
+                      <ThemedText style={[
+                        styles.recentBetStatus,
+                        { color: isPending ? BrandColors.accent : isWon ? BrandColors.primary : BrandColors.error }
+                      ]}>
+                        {isPending ? "Pending" : isWon ? "Won" : "Lost"}
+                      </ThemedText>
+                    </View>
+                  </Pressable>
+                );
+              })}
+              {recentBets.length > 5 && (
+                <Pressable
+                  style={styles.viewAllBets}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    // Navigate to Bets tab via MainTabNavigator
+                    const mainTabNavigator = (navigation as any).getParent()?.getParent();
+                    if (mainTabNavigator) {
+                      mainTabNavigator.navigate("BetSlipTab");
+                    }
+                  }}
+                >
+                  <ThemedText style={[styles.viewAllBetsText, { color: BrandColors.secondary }]}>
+                    View All Bets
+                  </ThemedText>
+                  <Feather name="arrow-right" size={16} color={BrandColors.secondary} />
+                </Pressable>
+              )}
+            </Card>
+          ) : (
+            <Card elevation={1} style={styles.emptyBetsCard}>
+              <Feather name="file-text" size={32} color={theme.textSecondary} />
+              <ThemedText style={[styles.emptyBetsText, { color: theme.textSecondary }]}>
+                No bets yet
+              </ThemedText>
+            </Card>
+          )}
+        </View>
+
         <View style={styles.section}>
           <ThemedText style={styles.sectionTitle}>Account</ThemedText>
           
           <Card elevation={1} style={styles.menuCard}>
-            <Pressable style={styles.menuItem}>
+            <Pressable
+              style={styles.menuItem}
+              onPress={() => {
+                Haptics.selectionAsync();
+                navigation.navigate("EditProfile");
+              }}
+            >
               <View style={styles.menuItemLeft}>
                 <Feather name="edit-3" size={20} color={theme.text} />
                 <ThemedText style={styles.menuItemText}>Edit Profile</ThemedText>
@@ -112,7 +256,13 @@ export default function ProfileScreen() {
 
             <View style={[styles.menuDivider, { backgroundColor: theme.border }]} />
 
-            <Pressable style={styles.menuItem}>
+            <Pressable
+              style={styles.menuItem}
+              onPress={() => {
+                Haptics.selectionAsync();
+                navigation.navigate("Notifications");
+              }}
+            >
               <View style={styles.menuItemLeft}>
                 <Feather name="bell" size={20} color={theme.text} />
                 <ThemedText style={styles.menuItemText}>Notifications</ThemedText>
@@ -122,7 +272,29 @@ export default function ProfileScreen() {
 
             <View style={[styles.menuDivider, { backgroundColor: theme.border }]} />
 
-            <Pressable style={styles.menuItem}>
+            <Pressable
+              style={styles.menuItem}
+              onPress={() => {
+                Haptics.selectionAsync();
+                navigation.navigate("Leaderboard");
+              }}
+            >
+              <View style={styles.menuItemLeft}>
+                <Feather name="award" size={20} color={theme.text} />
+                <ThemedText style={styles.menuItemText}>Ranks</ThemedText>
+              </View>
+              <Feather name="chevron-right" size={20} color={theme.textSecondary} />
+            </Pressable>
+
+            <View style={[styles.menuDivider, { backgroundColor: theme.border }]} />
+
+            <Pressable
+              style={styles.menuItem}
+              onPress={() => {
+                Haptics.selectionAsync();
+                navigation.navigate("PrivacySecurity");
+              }}
+            >
               <View style={styles.menuItemLeft}>
                 <Feather name="shield" size={20} color={theme.text} />
                 <ThemedText style={styles.menuItemText}>Privacy & Security</ThemedText>
@@ -163,10 +335,11 @@ const styles = StyleSheet.create({
   },
   username: {
     fontSize: 14,
-    marginTop: Spacing.xs,
+    marginTop: 2,
+    marginBottom: 0,
   },
   streakContainer: {
-    marginTop: Spacing.md,
+    marginTop: Spacing.xs / 2,
     minHeight: 28,
   },
   streakBadge: {
@@ -183,18 +356,19 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
   },
   balanceCard: {
-    marginBottom: Spacing.xl,
+    marginBottom: Spacing.lg,
   },
   balanceInner: {
     alignItems: "center",
-    paddingVertical: Spacing.xl,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.lg,
   },
   balanceLabel: {
-    fontSize: 14,
-    marginBottom: Spacing.xs,
+    fontSize: 13,
+    marginBottom: Spacing.xs / 2,
   },
   balanceAmount: {
-    fontSize: 36,
+    fontSize: 26,
     fontWeight: "700",
   },
   statsGrid: {
@@ -249,5 +423,97 @@ const styles = StyleSheet.create({
   },
   logoutButton: {
     marginTop: Spacing.md,
+  },
+  socialStats: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: Spacing.xs,
+    gap: Spacing.lg,
+  },
+  socialStat: {
+    flex: 1,
+    alignItems: "center",
+  },
+  socialStatValue: {
+    fontSize: 20,
+    fontWeight: "700",
+  },
+  socialStatLabel: {
+    fontSize: 13,
+    marginTop: Spacing.xs,
+  },
+  socialDivider: {
+    width: 1,
+    height: 40,
+  },
+  loadingCard: {
+    padding: Spacing.xl,
+    alignItems: "center",
+  },
+  betsCard: {
+    padding: 0,
+    overflow: "hidden",
+  },
+  recentBetItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: Spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(0,0,0,0.05)",
+  },
+  recentBetLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.md,
+    flex: 1,
+  },
+  recentBetStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  recentBetInfo: {
+    gap: 2,
+  },
+  recentBetOdds: {
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  recentBetDate: {
+    fontSize: 12,
+  },
+  recentBetRight: {
+    alignItems: "flex-end",
+    gap: 2,
+  },
+  recentBetStake: {
+    fontSize: 14,
+    fontWeight: "500",
+  },
+  recentBetStatus: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  viewAllBets: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: Spacing.md,
+    gap: Spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: "rgba(0,0,0,0.05)",
+  },
+  viewAllBetsText: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  emptyBetsCard: {
+    padding: Spacing.xl,
+    alignItems: "center",
+    gap: Spacing.sm,
+  },
+  emptyBetsText: {
+    fontSize: 14,
   },
 });

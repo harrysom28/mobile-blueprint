@@ -6,7 +6,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import HomeStackNavigator from "@/navigation/HomeStackNavigator";
 import FeedStackNavigator from "@/navigation/FeedStackNavigator";
 import PoolsStackNavigator from "@/navigation/PoolsStackNavigator";
-import LeaderboardStackNavigator from "@/navigation/LeaderboardStackNavigator";
+import BetSlipStackNavigator from "@/navigation/BetSlipStackNavigator";
 import ProfileStackNavigator from "@/navigation/ProfileStackNavigator";
 import { useTheme } from "@/hooks/useTheme";
 import { BrandColors } from "@/constants/theme";
@@ -15,7 +15,7 @@ export type MainTabParamList = {
   HomeTab: undefined;
   FeedTab: undefined;
   PoolsTab: undefined;
-  LeaderboardTab: undefined;
+  BetSlipTab: undefined;
   ProfileTab: undefined;
 };
 
@@ -91,12 +91,12 @@ export default function MainTabNavigator() {
         }}
       />
       <Tab.Screen
-        name="LeaderboardTab"
-        component={LeaderboardStackNavigator}
+        name="BetSlipTab"
+        component={BetSlipStackNavigator}
         options={{
-          title: "Ranks",
+          title: "Bets",
           tabBarIcon: ({ color, size }) => (
-            <Feather name="award" size={size} color={color} />
+            <Feather name="file-text" size={size} color={color} />
           ),
         }}
       />

@@ -52,7 +52,7 @@ export const Colors = {
     backgroundSecondary: "#334155",
     backgroundTertiary: "#475569",
     card: "#1E293B",
-    border: "#475569",
+    border: "#334155",
     primary: "#34D399",
     secondary: "#60A5FA",
     accent: "#FBBF24",

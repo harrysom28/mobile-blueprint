@@ -8,10 +8,14 @@ export function getApiUrl(): string {
   let host = process.env.EXPO_PUBLIC_DOMAIN;
 
   if (!host) {
-    throw new Error("EXPO_PUBLIC_DOMAIN is not set");
+    // Default to localhost:3000 for development (backend runs on port 3000)
+    // For iOS simulator, localhost works fine
+    host = "localhost:3000";
   }
 
-  let url = new URL(`https://${host}`);
+  // Use http for localhost, https for other hosts
+  const protocol = host.includes("localhost") || host.includes("127.0.0.1") ? "http" : "https";
+  let url = new URL(`${protocol}://${host}`);
 
   return url.href;
 }

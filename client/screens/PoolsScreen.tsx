@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { View, StyleSheet, FlatList, RefreshControl, ActivityIndicator, Pressable } from "react-native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
@@ -13,7 +13,10 @@ import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
 import { Card } from "@/components/Card";
 import { useTheme } from "@/hooks/useTheme";
+import { useAuthContext } from "@/contexts/AuthContext";
 import { Spacing, BorderRadius, BrandColors, Shadows } from "@/constants/theme";
+import { apiRequest, getApiUrl } from "@/lib/query-client";
+import { formatCurrency } from "@/utils/currency";
 import type { RootStackParamList } from "@/navigation/RootStackNavigator";
 import type { Pool } from "@shared/schema";
 
@@ -25,11 +28,70 @@ export default function PoolsScreen() {
   const tabBarHeight = useBottomTabBarHeight();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { user } = useAuthContext();
   const [activeTab, setActiveTab] = useState("Active");
 
-  const { data: pools = [], isLoading, refetch, isRefetching } = useQuery<Pool[]>({
-    queryKey: ["/api/pools"],
+  // Fetch all pools (for Active and Upcoming tabs)
+  const { data: allPools = [], isLoading: isLoadingAll, refetch: refetchAll, isRefetching: isRefetchingAll } = useQuery<Pool[]>({
+    queryKey: ["/api/pools", "all"],
+    queryFn: async () => {
+      const response = await apiRequest("GET", "/api/pools");
+      if (!response.ok) throw new Error("Failed to fetch pools");
+      return await response.json();
+    },
+    enabled: activeTab === "Active" || activeTab === "Upcoming",
   });
+
+  // Fetch user's pools (for My Pools tab)
+  const { data: myPools = [], isLoading: isLoadingMy, refetch: refetchMy, isRefetching: isRefetchingMy } = useQuery<Pool[]>({
+    queryKey: ["/api/pools", "my", user?.id],
+    queryFn: async () => {
+      if (!user?.id) return [];
+      const baseUrl = getApiUrl();
+      const url = new URL("/api/pools", baseUrl);
+      url.searchParams.set("userId", user.id);
+      const response = await fetch(url.toString(), {
+        credentials: "include",
+      });
+      if (!response.ok) throw new Error("Failed to fetch my pools");
+      return await response.json();
+    },
+    enabled: activeTab === "My Pools" && !!user?.id,
+  });
+
+  // Filter pools based on active tab
+  const filteredPools = useMemo(() => {
+    const now = new Date();
+    
+    if (activeTab === "Active") {
+      // Active: status is "active", deadline hasn't passed, target not reached
+      return allPools.filter(pool => {
+        const deadline = new Date(pool.deadline);
+        const isActive = pool.status === "active";
+        const deadlineNotPassed = deadline > now;
+        const targetNotReached = pool.currentAmount < pool.targetAmount;
+        return isActive && deadlineNotPassed && targetNotReached;
+      });
+    } else if (activeTab === "Upcoming") {
+      // Upcoming: status is "active", deadline is in the future, but could be target reached or not
+      // This shows pools that are scheduled but may have reached target (locked but not settled)
+      return allPools.filter(pool => {
+        const deadline = new Date(pool.deadline);
+        const isActive = pool.status === "active" || pool.status === "locked";
+        const deadlineNotPassed = deadline > now;
+        return isActive && deadlineNotPassed;
+      });
+    } else if (activeTab === "My Pools") {
+      // My Pools: pools user created or contributed to
+      return myPools;
+    }
+    
+    return [];
+  }, [activeTab, allPools, myPools]);
+
+  const isLoading = activeTab === "My Pools" ? isLoadingMy : isLoadingAll;
+  const isRefetching = activeTab === "My Pools" ? isRefetchingMy : isRefetchingAll;
+  const refetch = activeTab === "My Pools" ? refetchMy : refetchAll;
 
   const formatTimeRemaining = (deadline: string | Date) => {
     const end = new Date(deadline);
@@ -45,7 +107,11 @@ export default function PoolsScreen() {
     return `${hours}h ${minutes}m`;
   };
 
-  const renderPool = ({ item: pool }: { item: Pool }) => (
+  const renderPool = ({ item: pool }: { item: Pool }) => {
+    const progressPercentage = Math.min((pool.currentAmount / pool.targetAmount) * 100, 100);
+    const minContribution = pool.minContribution.toFixed(2);
+    
+    return (
     <Card
       style={styles.poolCard}
       elevation={1}
@@ -56,7 +122,7 @@ export default function PoolsScreen() {
     >
       <View style={styles.poolHeader}>
         <View style={styles.poolInfo}>
-          <ThemedText style={styles.poolTitle}>{pool.title}</ThemedText>
+            <ThemedText style={styles.poolTitle} numberOfLines={1}>{pool.title}</ThemedText>
           {pool.description ? (
             <ThemedText style={[styles.poolDescription, { color: theme.textSecondary }]} numberOfLines={1}>
               {pool.description}
@@ -64,34 +130,35 @@ export default function PoolsScreen() {
           ) : null}
         </View>
         <View style={[styles.timeBadge, { backgroundColor: BrandColors.accent }]}>
-          <Feather name="clock" size={12} color="#FFFFFF" />
           <ThemedText style={styles.timeText}>{formatTimeRemaining(pool.deadline)}</ThemedText>
         </View>
       </View>
 
       <View style={styles.poolStats}>
         <View style={styles.statItem}>
-          <Feather name="users" size={16} color={BrandColors.secondary} />
+            <Feather name="users" size={14} color={theme.textSecondary} />
           <ThemedText style={styles.statValue}>{pool.participantCount}</ThemedText>
           <ThemedText style={[styles.statLabel, { color: theme.textSecondary }]}>joined</ThemedText>
         </View>
         <View style={styles.statItem}>
-          <Feather name="trending-up" size={16} color={BrandColors.primary} />
-          <ThemedText style={styles.statValue}>{pool.totalOdds.toFixed(2)}x</ThemedText>
+            <Feather name="trending-up" size={14} color={BrandColors.primary} />
+            <ThemedText style={[styles.statValue, { color: BrandColors.primary }]}>{pool.totalOdds.toFixed(2)}x</ThemedText>
           <ThemedText style={[styles.statLabel, { color: theme.textSecondary }]}>odds</ThemedText>
         </View>
         <View style={styles.statItem}>
-          <Feather name="dollar-sign" size={16} color={BrandColors.accent} />
-          <ThemedText style={styles.statValue}>${pool.minContribution}</ThemedText>
+            <Feather name="trending-up" size={14} color={BrandColors.accent} />
+            <ThemedText style={styles.statValue}>{formatCurrency(minContribution, 0)}</ThemedText>
           <ThemedText style={[styles.statLabel, { color: theme.textSecondary }]}>min</ThemedText>
         </View>
       </View>
 
       <View style={styles.progressSection}>
         <View style={styles.progressHeader}>
-          <ThemedText style={[styles.progressLabel, { color: theme.textSecondary }]}>Pool Progress</ThemedText>
           <ThemedText style={styles.progressAmount}>
-            ${pool.currentAmount.toFixed(0)} / ${pool.targetAmount.toFixed(0)}
+              {formatCurrency(pool.currentAmount, 0)} / {formatCurrency(pool.targetAmount, 0)}
+            </ThemedText>
+            <ThemedText style={[styles.progressPercentage, { color: theme.textSecondary }]}>
+              {progressPercentage.toFixed(0)}%
           </ThemedText>
         </View>
         <View style={[styles.progressBar, { backgroundColor: theme.backgroundSecondary }]}>
@@ -100,7 +167,7 @@ export default function PoolsScreen() {
               styles.progressFill,
               {
                 backgroundColor: BrandColors.primary,
-                width: `${Math.min((pool.currentAmount / pool.targetAmount) * 100, 100)}%`,
+                  width: `${progressPercentage}%`,
               },
             ]}
           />
@@ -109,7 +176,8 @@ export default function PoolsScreen() {
 
       <Pressable
         style={[styles.joinButton, { backgroundColor: BrandColors.secondary }]}
-        onPress={() => {
+          onPress={(e) => {
+            e.stopPropagation();
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           navigation.navigate("PoolDetail", { pool });
         }}
@@ -118,6 +186,7 @@ export default function PoolsScreen() {
       </Pressable>
     </Card>
   );
+  };
 
   return (
     <ThemedView style={styles.container}>
@@ -152,7 +221,7 @@ export default function PoolsScreen() {
         </View>
       ) : (
         <FlatList
-          data={pools}
+          data={filteredPools}
           renderItem={renderPool}
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
@@ -165,12 +234,21 @@ export default function PoolsScreen() {
           }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
-              <Feather name="users" size={48} color={theme.textSecondary} />
+              <Feather 
+                name={activeTab === "My Pools" ? "inbox" : "users"} 
+                size={48} 
+                color={theme.textSecondary} 
+              />
               <ThemedText style={[styles.emptyText, { color: theme.textSecondary }]}>
-                No pools available
+                {activeTab === "Active" && "No active pools"}
+                {activeTab === "Upcoming" && "No upcoming pools"}
+                {activeTab === "My Pools" && "You haven't joined any pools yet"}
               </ThemedText>
               <ThemedText style={[styles.emptySubtext, { color: theme.textSecondary }]}>
-                Be the first to create a community pool
+                {activeTab === "My Pools" 
+                  ? "Join a pool to see it here"
+                  : "Be the first to create a community pool"
+                }
               </ThemedText>
             </View>
           }
@@ -199,7 +277,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     gap: Spacing.xl,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(0,0,0,0.05)",
+    borderBottomColor: "rgba(255,255,255,0.05)",
   },
   tab: {
     paddingVertical: Spacing.md,
@@ -230,83 +308,90 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   poolCard: {
-    padding: Spacing.lg,
+    padding: Spacing.md,
+    marginBottom: Spacing.md,
   },
   poolHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
-    marginBottom: Spacing.md,
+    marginBottom: Spacing.sm,
   },
   poolInfo: {
     flex: 1,
-    marginRight: Spacing.md,
+    marginRight: Spacing.sm,
   },
   poolTitle: {
     fontSize: 16,
-    fontWeight: "600",
-    marginBottom: 2,
+    fontWeight: "700",
+    marginBottom: 4,
   },
   poolDescription: {
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 16,
   },
   timeBadge: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: Spacing.sm,
-    paddingVertical: 4,
-    borderRadius: BorderRadius.xs,
-    gap: 4,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.full,
+    minWidth: 60,
+    justifyContent: "center",
   },
   timeText: {
     fontSize: 11,
-    fontWeight: "600",
+    fontWeight: "700",
     color: "#FFFFFF",
   },
   poolStats: {
     flexDirection: "row",
-    justifyContent: "space-around",
-    paddingVertical: Spacing.md,
+    justifyContent: "space-between",
+    paddingVertical: Spacing.sm,
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: "rgba(0,0,0,0.05)",
-    marginBottom: Spacing.md,
+    borderColor: "rgba(255,255,255,0.05)",
+    marginBottom: Spacing.sm,
   },
   statItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Spacing.xs,
+    gap: 4,
+    flex: 1,
+    justifyContent: "center",
   },
   statValue: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "600",
   },
   statLabel: {
-    fontSize: 12,
+    fontSize: 11,
   },
   progressSection: {
-    marginBottom: Spacing.md,
+    marginBottom: Spacing.sm,
   },
   progressHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginBottom: Spacing.sm,
-  },
-  progressLabel: {
-    fontSize: 12,
+    alignItems: "center",
+    marginBottom: Spacing.xs,
   },
   progressAmount: {
     fontSize: 13,
-    fontWeight: "600",
+    fontWeight: "700",
+  },
+  progressPercentage: {
+    fontSize: 12,
+    fontWeight: "500",
   },
   progressBar: {
-    height: 8,
-    borderRadius: 4,
+    height: 6,
+    borderRadius: 3,
     overflow: "hidden",
   },
   progressFill: {
     height: "100%",
-    borderRadius: 4,
+    borderRadius: 3,
   },
   joinButton: {
     paddingVertical: Spacing.md,

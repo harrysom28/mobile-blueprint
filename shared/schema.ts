@@ -1,215 +1,406 @@
-import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, integer, real, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
+import mongoose, { Schema, Document } from "mongoose";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  displayName: text("display_name").notNull(),
-  avatarIndex: integer("avatar_index").notNull().default(0),
-  walletBalance: real("wallet_balance").notNull().default(1000),
-  totalBets: integer("total_bets").notNull().default(0),
-  wonBets: integer("won_bets").notNull().default(0),
-  roi: real("roi").notNull().default(0),
-  currentStreak: integer("current_streak").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+// User Schema
+export interface IUser extends Document {
+  _id: string;
+  username: string;
+  displayName: string;
+  avatarIndex: number;
+  walletBalance: number;
+  totalBets: number;
+  wonBets: number;
+  roi: number;
+  currentStreak: number;
+  profileVisibility?: "public" | "private";
+  showBalance?: boolean;
+  allowFollowRequests?: boolean;
+  showBettingActivity?: boolean;
+  twoFactorEnabled?: boolean;
+  loginAlerts?: boolean;
+  createdAt: Date;
+}
+
+const userSchema = new Schema<IUser>({
+  username: { type: String, required: true, unique: true },
+  displayName: { type: String, required: true },
+  avatarIndex: { type: Number, required: true, default: 0 },
+  walletBalance: { type: Number, required: true, default: 50000 }, // Default 50,000 NGN
+  totalBets: { type: Number, required: true, default: 0 },
+  wonBets: { type: Number, required: true, default: 0 },
+  roi: { type: Number, required: true, default: 0 },
+  currentStreak: { type: Number, required: true, default: 0 },
+  profileVisibility: { type: String, default: "public" },
+  showBalance: { type: Boolean, default: true },
+  allowFollowRequests: { type: Boolean, default: true },
+  showBettingActivity: { type: Boolean, default: true },
+  twoFactorEnabled: { type: Boolean, default: false },
+  loginAlerts: { type: Boolean, default: true },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const usersRelations = relations(users, ({ many }) => ({
-  bets: many(bets),
-  posts: many(posts),
-  poolContributions: many(poolContributions),
-  followers: many(follows, { relationName: "following" }),
-  following: many(follows, { relationName: "followers" }),
-  transactions: many(transactions),
-}));
+export const User = mongoose.model<IUser>("User", userSchema);
+export type User = IUser;
 
-export const follows = pgTable("follows", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  followerId: varchar("follower_id").notNull().references(() => users.id),
-  followingId: varchar("following_id").notNull().references(() => users.id),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+// Follow Schema
+export interface IFollow extends Document {
+  _id: string;
+  followerId: string;
+  followingId: string;
+  createdAt: Date;
+}
+
+const followSchema = new Schema<IFollow>({
+  followerId: { type: String, required: true, ref: "User" },
+  followingId: { type: String, required: true, ref: "User" },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const followsRelations = relations(follows, ({ one }) => ({
-  follower: one(users, { fields: [follows.followerId], references: [users.id], relationName: "followers" }),
-  following: one(users, { fields: [follows.followingId], references: [users.id], relationName: "following" }),
-}));
+followSchema.index({ followerId: 1, followingId: 1 }, { unique: true });
+export const Follow = mongoose.model<IFollow>("Follow", followSchema);
+export type Follow = IFollow;
 
-export const matches = pgTable("matches", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  sport: text("sport").notNull(),
-  league: text("league").notNull(),
-  homeTeam: text("home_team").notNull(),
-  awayTeam: text("away_team").notNull(),
-  homeOdds: real("home_odds").notNull(),
-  drawOdds: real("draw_odds"),
-  awayOdds: real("away_odds").notNull(),
-  startTime: timestamp("start_time").notNull(),
-  isLive: boolean("is_live").notNull().default(false),
-  status: text("status").notNull().default("upcoming"),
-  result: text("result"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+// Match Schema
+export interface IMatchMarket {
+  type: string; // e.g., "h2h", "spreads", "totals", "btts"
+  name: string; // Human-readable name
+  selections: {
+    name: string; // e.g., "Home", "Over 2.5", "Yes"
+    value: string; // e.g., "home", "over_2.5", "btts_yes"
+    odds: number;
+    metadata?: any; // Additional selection-specific data
+  }[];
+}
+
+export interface IMatch extends Document {
+  _id: string;
+  sport: string;
+  league: string;
+  homeTeam: string;
+  awayTeam: string;
+  homeOdds: number;
+  drawOdds?: number | null;
+  awayOdds: number;
+  startTime: Date;
+  isLive: boolean;
+  status: string;
+  result?: string | null;
+  firstHalfResult?: string | null;
+  secondHalfResult?: string | null;
+  homeCorners?: number | null;
+  awayCorners?: number | null;
+  homeCards?: number | null;
+  awayCards?: number | null;
+  markets?: IMatchMarket[] | null; // Markets from external API
+  createdAt: Date;
+}
+
+const matchMarketSchema = new Schema({
+  type: { type: String, required: true },
+  name: { type: String, required: true },
+  selections: [{
+    name: { type: String, required: true },
+    value: { type: String, required: true },
+    odds: { type: Number, required: true },
+    metadata: { type: Schema.Types.Mixed, default: null },
+  }],
+}, { _id: false });
+
+const matchSchema = new Schema<IMatch>({
+  sport: { type: String, required: true },
+  league: { type: String, required: true },
+  homeTeam: { type: String, required: true },
+  awayTeam: { type: String, required: true },
+  homeOdds: { type: Number, required: true },
+  drawOdds: { type: Number, default: null },
+  awayOdds: { type: Number, required: true },
+  startTime: { type: Date, required: true },
+  isLive: { type: Boolean, required: true, default: false },
+  status: { type: String, required: true, default: "upcoming" },
+  result: { type: String, default: null },
+  firstHalfResult: { type: String, default: null },
+  secondHalfResult: { type: String, default: null },
+  homeCorners: { type: Number, default: null },
+  awayCorners: { type: Number, default: null },
+  homeCards: { type: Number, default: null },
+  awayCards: { type: Number, default: null },
+  markets: { type: [matchMarketSchema], default: null }, // Store all markets from external API
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const matchesRelations = relations(matches, ({ many }) => ({
-  betLegs: many(betLegs),
-}));
+export const Match = mongoose.model<IMatch>("Match", matchSchema);
+export type Match = IMatch;
 
-export const bets = pgTable("bets", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  userId: varchar("user_id").notNull().references(() => users.id),
-  stake: real("stake").notNull(),
-  totalOdds: real("total_odds").notNull(),
-  potentialWin: real("potential_win").notNull(),
-  status: text("status").notNull().default("pending"),
-  result: text("result"),
-  aiRiskScore: integer("ai_risk_score"),
-  aiWinRange: text("ai_win_range"),
-  sharedToFeed: boolean("shared_to_feed").notNull().default(false),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  settledAt: timestamp("settled_at"),
+// Bet Schema
+export interface IBet extends Document {
+  _id: string;
+  userId: string;
+  stake: number;
+  totalOdds: number;
+  potentialWin: number;
+  status: string;
+  result?: string | null;
+  aiRiskScore?: number | null;
+  aiWinRange?: string | null;
+  sharedToFeed: boolean;
+  createdAt: Date;
+  settledAt?: Date | null;
+}
+
+const betSchema = new Schema<IBet>({
+  userId: { type: String, required: true, ref: "User" },
+  stake: { type: Number, required: true },
+  totalOdds: { type: Number, required: true },
+  potentialWin: { type: Number, required: true },
+  status: { type: String, required: true, default: "pending" },
+  result: { type: String, default: null },
+  aiRiskScore: { type: Number, default: null },
+  aiWinRange: { type: String, default: null },
+  sharedToFeed: { type: Boolean, required: true, default: false },
+  createdAt: { type: Date, required: true, default: Date.now },
+  settledAt: { type: Date, default: null },
 });
 
-export const betsRelations = relations(bets, ({ one, many }) => ({
-  user: one(users, { fields: [bets.userId], references: [users.id] }),
-  legs: many(betLegs),
-  post: one(posts),
-}));
+export const Bet = mongoose.model<IBet>("Bet", betSchema);
+export type Bet = IBet;
 
-export const betLegs = pgTable("bet_legs", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  betId: varchar("bet_id").notNull().references(() => bets.id),
-  matchId: varchar("match_id").notNull().references(() => matches.id),
-  selection: text("selection").notNull(),
-  odds: real("odds").notNull(),
-  result: text("result"),
+// Bet Leg Schema
+export interface IBetLeg extends Document {
+  _id: string;
+  betId: string;
+  matchId: string;
+  selection: string;
+  odds: number;
+  result?: string | null;
+  marketType?: string | null; // e.g., "1X2", "over_under", "btts", etc.
+  marketName?: string | null; // Human-readable market name
+  metadata?: any; // Additional market-specific data from external API
+}
+
+const betLegSchema = new Schema<IBetLeg>({
+  betId: { type: String, required: true, ref: "Bet" },
+  matchId: { type: String, required: true, ref: "Match" },
+  selection: { type: String, required: true },
+  odds: { type: Number, required: true },
+  result: { type: String, default: null },
+  marketType: { type: String, default: null },
+  marketName: { type: String, default: null },
+  metadata: { type: Schema.Types.Mixed, default: null },
 });
 
-export const betLegsRelations = relations(betLegs, ({ one }) => ({
-  bet: one(bets, { fields: [betLegs.betId], references: [bets.id] }),
-  match: one(matches, { fields: [betLegs.matchId], references: [matches.id] }),
-}));
+export const BetLeg = mongoose.model<IBetLeg>("BetLeg", betLegSchema);
+export type BetLeg = IBetLeg;
 
-export const pools = pgTable("pools", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  creatorId: varchar("creator_id").notNull().references(() => users.id),
-  title: text("title").notNull(),
-  description: text("description"),
-  targetAmount: real("target_amount").notNull(),
-  currentAmount: real("current_amount").notNull().default(0),
-  minContribution: real("min_contribution").notNull(),
-  maxContribution: real("max_contribution"),
-  deadline: timestamp("deadline").notNull(),
-  status: text("status").notNull().default("active"),
-  betSlipData: jsonb("bet_slip_data").notNull(),
-  totalOdds: real("total_odds").notNull(),
-  participantCount: integer("participant_count").notNull().default(0),
-  result: text("result"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+// Pool Schema
+export interface IPool extends Document {
+  _id: string;
+  creatorId: string;
+  title: string;
+  description?: string | null;
+  targetAmount: number;
+  currentAmount: number;
+  minContribution: number;
+  maxContribution?: number | null;
+  deadline: Date;
+  status: string;
+  betSlipData: any;
+  totalOdds: number;
+  participantCount: number;
+  betId?: string | null;
+  result?: string | null;
+  createdAt: Date;
+}
+
+const poolSchema = new Schema<IPool>({
+  creatorId: { type: String, required: true, ref: "User" },
+  title: { type: String, required: true },
+  description: { type: String, default: null },
+  targetAmount: { type: Number, required: true },
+  currentAmount: { type: Number, required: true, default: 0 },
+  minContribution: { type: Number, required: true },
+  maxContribution: { type: Number, default: null },
+  deadline: { type: Date, required: true },
+  status: { type: String, required: true, default: "active" },
+  betSlipData: { type: Schema.Types.Mixed, required: true },
+  totalOdds: { type: Number, required: true },
+  participantCount: { type: Number, required: true, default: 0 },
+  betId: { type: String, ref: "Bet", default: null },
+  result: { type: String, default: null },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const poolsRelations = relations(pools, ({ one, many }) => ({
-  creator: one(users, { fields: [pools.creatorId], references: [users.id] }),
-  contributions: many(poolContributions),
-}));
+export const Pool = mongoose.model<IPool>("Pool", poolSchema);
+export type Pool = IPool;
 
-export const poolContributions = pgTable("pool_contributions", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  poolId: varchar("pool_id").notNull().references(() => pools.id),
-  userId: varchar("user_id").notNull().references(() => users.id),
-  amount: real("amount").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+// Pool Contribution Schema
+export interface IPoolContribution extends Document {
+  _id: string;
+  poolId: string;
+  userId: string;
+  amount: number;
+  createdAt: Date;
+}
+
+const poolContributionSchema = new Schema<IPoolContribution>({
+  poolId: { type: String, required: true, ref: "Pool" },
+  userId: { type: String, required: true, ref: "User" },
+  amount: { type: Number, required: true },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const poolContributionsRelations = relations(poolContributions, ({ one }) => ({
-  pool: one(pools, { fields: [poolContributions.poolId], references: [pools.id] }),
-  user: one(users, { fields: [poolContributions.userId], references: [users.id] }),
-}));
+export const PoolContribution = mongoose.model<IPoolContribution>("PoolContribution", poolContributionSchema);
+export type PoolContribution = IPoolContribution;
 
-export const posts = pgTable("posts", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  userId: varchar("user_id").notNull().references(() => users.id),
-  type: text("type").notNull(),
-  betId: varchar("bet_id").references(() => bets.id),
-  poolId: varchar("pool_id").references(() => pools.id),
-  content: text("content"),
-  likes: integer("likes").notNull().default(0),
-  comments: integer("comments").notNull().default(0),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+// Post Schema
+export interface IPost extends Document {
+  _id: string;
+  userId: string;
+  type: string;
+  betId?: string | null;
+  poolId?: string | null;
+  content?: string | null;
+  likes: number;
+  comments: number;
+  createdAt: Date;
+}
+
+const postSchema = new Schema<IPost>({
+  userId: { type: String, required: true, ref: "User" },
+  type: { type: String, required: true },
+  betId: { type: String, ref: "Bet", default: null },
+  poolId: { type: String, ref: "Pool", default: null },
+  content: { type: String, default: null },
+  likes: { type: Number, required: true, default: 0 },
+  comments: { type: Number, required: true, default: 0 },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const postsRelations = relations(posts, ({ one }) => ({
-  user: one(users, { fields: [posts.userId], references: [users.id] }),
-  bet: one(bets, { fields: [posts.betId], references: [bets.id] }),
-  pool: one(pools, { fields: [posts.poolId], references: [pools.id] }),
-}));
+export const Post = mongoose.model<IPost>("Post", postSchema);
+export type Post = IPost;
 
-export const transactions = pgTable("transactions", {
-  id: varchar("id")
-    .primaryKey()
-    .default(sql`gen_random_uuid()`),
-  userId: varchar("user_id").notNull().references(() => users.id),
-  type: text("type").notNull(),
-  amount: real("amount").notNull(),
-  description: text("description").notNull(),
-  balanceAfter: real("balance_after").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+// Post Like Schema (to track which users liked which posts)
+export interface IPostLike extends Document {
+  _id: string;
+  postId: string;
+  userId: string;
+  createdAt: Date;
+}
+
+const postLikeSchema = new Schema<IPostLike>({
+  postId: { type: String, required: true, ref: "Post" },
+  userId: { type: String, required: true, ref: "User" },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const transactionsRelations = relations(transactions, ({ one }) => ({
-  user: one(users, { fields: [transactions.userId], references: [users.id] }),
-}));
+postLikeSchema.index({ postId: 1, userId: 1 }, { unique: true });
+export const PostLike = mongoose.model<IPostLike>("PostLike", postLikeSchema);
+export type PostLike = IPostLike;
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  displayName: true,
+// Comment Schema
+export interface IComment extends Document {
+  _id: string;
+  postId: string;
+  userId: string;
+  content: string;
+  createdAt: Date;
+}
+
+const commentSchema = new Schema<IComment>({
+  postId: { type: String, required: true, ref: "Post" },
+  userId: { type: String, required: true, ref: "User" },
+  content: { type: String, required: true },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const insertBetSchema = createInsertSchema(bets).omit({
-  id: true,
-  createdAt: true,
-  settledAt: true,
+export const Comment = mongoose.model<IComment>("Comment", commentSchema);
+export type Comment = IComment;
+
+// Notification Schema
+export interface INotification extends Document {
+  _id: string;
+  userId: string;
+  type: "bet_won" | "bet_lost" | "pool_won" | "pool_closed" | "new_follower" | "comment" | "like";
+  title: string;
+  message: string;
+  read: boolean;
+  relatedId?: string | null; // betId, poolId, userId, postId, etc.
+  createdAt: Date;
+}
+
+const notificationSchema = new Schema<INotification>({
+  userId: { type: String, required: true, ref: "User" },
+  type: { type: String, required: true },
+  title: { type: String, required: true },
+  message: { type: String, required: true },
+  read: { type: Boolean, required: true, default: false },
+  relatedId: { type: String, default: null },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const insertPoolSchema = createInsertSchema(pools).omit({
-  id: true,
-  createdAt: true,
-  currentAmount: true,
-  participantCount: true,
+export const Notification = mongoose.model<INotification>("Notification", notificationSchema);
+export type Notification = INotification;
+
+// Transaction Schema
+export interface ITransaction extends Document {
+  _id: string;
+  userId: string;
+  type: string;
+  amount: number;
+  description: string;
+  balanceAfter: number;
+  createdAt: Date;
+}
+
+const transactionSchema = new Schema<ITransaction>({
+  userId: { type: String, required: true, ref: "User" },
+  type: { type: String, required: true },
+  amount: { type: Number, required: true },
+  description: { type: String, required: true },
+  balanceAfter: { type: Number, required: true },
+  createdAt: { type: Date, required: true, default: Date.now },
 });
 
-export const insertPostSchema = createInsertSchema(posts).omit({
-  id: true,
-  createdAt: true,
-  likes: true,
-  comments: true,
+export const Transaction = mongoose.model<ITransaction>("Transaction", transactionSchema);
+export type Transaction = ITransaction;
+
+// Zod schemas for validation
+export const insertUserSchema = z.object({
+  username: z.string(),
+  displayName: z.string(),
+});
+
+export const insertBetSchema = z.object({
+  userId: z.string(),
+  stake: z.number(),
+  totalOdds: z.number(),
+  potentialWin: z.number(),
+  status: z.string().default("pending"),
+  result: z.string().nullable().optional(),
+  aiRiskScore: z.number().nullable().optional(),
+  aiWinRange: z.string().nullable().optional(),
+  sharedToFeed: z.boolean().default(false),
+});
+
+export const insertPoolSchema = z.object({
+  creatorId: z.string(),
+  title: z.string(),
+  description: z.string().nullable().optional(),
+  targetAmount: z.number(),
+  minContribution: z.number(),
+  maxContribution: z.number().nullable().optional(),
+  deadline: z.date(),
+  status: z.string().default("active"),
+  betSlipData: z.any(),
+  totalOdds: z.number(),
+  result: z.string().nullable().optional(),
+});
+
+export const insertPostSchema = z.object({
+  userId: z.string(),
+  type: z.string(),
+  betId: z.string().nullable().optional(),
+  poolId: z.string().nullable().optional(),
+  content: z.string().nullable().optional(),
 });
 
 export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
-export type Match = typeof matches.$inferSelect;
-export type Bet = typeof bets.$inferSelect;
-export type BetLeg = typeof betLegs.$inferSelect;
-export type Pool = typeof pools.$inferSelect;
-export type PoolContribution = typeof poolContributions.$inferSelect;
-export type Post = typeof posts.$inferSelect;
-export type Transaction = typeof transactions.$inferSelect;
-export type Follow = typeof follows.$inferSelect;

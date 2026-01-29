@@ -1,1 +1,4 @@
-export { useColorScheme } from "react-native";
+// Force dark mode for the app
+export function useColorScheme(): "light" | "dark" {
+  return "dark";
+}

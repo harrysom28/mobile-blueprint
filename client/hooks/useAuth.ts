@@ -79,6 +79,15 @@ export function useAuth() {
     }
   }, [user?.id]);
 
+  const updateUser = useCallback((newUser: User | null) => {
+    setUser(newUser);
+    if (newUser) {
+      AsyncStorage.setItem(AUTH_KEY, JSON.stringify(newUser));
+    } else {
+      AsyncStorage.removeItem(AUTH_KEY);
+    }
+  }, []);
+
   return {
     user,
     isLoading,
@@ -86,5 +95,6 @@ export function useAuth() {
     login,
     logout,
     refreshUser,
+    setUser: updateUser,
   };
 }

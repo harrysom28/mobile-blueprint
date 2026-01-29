@@ -16,6 +16,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { Spacing, BorderRadius, BrandColors } from "@/constants/theme";
 import { apiRequest, queryClient } from "@/lib/query-client";
+import { formatCurrency } from "@/utils/currency";
 import type { RootStackParamList } from "@/navigation/RootStackNavigator";
 
 type PoolDetailRouteProp = RouteProp<RootStackParamList, "PoolDetail">;
@@ -31,6 +32,34 @@ export default function PoolDetailModal() {
 
   const [contribution, setContribution] = useState(pool.minContribution.toString());
   const [timeRemaining, setTimeRemaining] = useState("");
+
+  // Calculate potential share based on contribution
+  // If pool reaches target, user's share = (contribution / target) * (target * odds) = contribution * odds
+  const contributionAmount = parseFloat(contribution) || 0;
+  const potentialShare = contributionAmount * pool.totalOdds;
+  
+  // Calculate smart contribution amounts based on potential share
+  const getQuickAmounts = () => {
+    const min = pool.minContribution;
+    const target = pool.targetAmount;
+    const current = pool.currentAmount;
+    const remaining = target - current;
+    
+    // Option 1: Minimum contribution
+    const option1 = min;
+    
+    // Option 2: 25% of remaining needed
+    const option2 = Math.max(min, Math.min(remaining * 0.25, user?.walletBalance || 0));
+    
+    // Option 3: 50% of remaining needed (or max contribution if set)
+    const option3 = pool.maxContribution 
+      ? Math.min(pool.maxContribution, remaining, user?.walletBalance || 0)
+      : Math.max(min, Math.min(remaining * 0.5, user?.walletBalance || 0));
+    
+    return [option1, option2, option3].filter(amt => amt >= min && amt <= (user?.walletBalance || 0));
+  };
+  
+  const quickAmounts = getQuickAmounts();
 
   useEffect(() => {
     const updateTimer = () => {
@@ -61,30 +90,49 @@ export default function PoolDetailModal() {
 
   const contributeMutation = useMutation({
     mutationFn: async () => {
+      console.log("Contribute mutation started", { poolId: pool.id, userId: user?.id, contribution });
+      
       const amount = parseFloat(contribution);
       if (!amount || amount < pool.minContribution) {
-        throw new Error(`Minimum contribution is $${pool.minContribution}`);
+        throw new Error(`Minimum contribution is ${formatCurrency(pool.minContribution)}`);
       }
       if (!user) throw new Error("Not logged in");
       if (amount > user.walletBalance) throw new Error("Insufficient balance");
 
-      await apiRequest("POST", `/api/pools/${pool.id}/contribute`, {
+      const contributeData = {
         userId: user.id,
         amount,
-      });
+      };
+      
+      console.log("Sending contribution request", { url: `/api/pools/${pool.id}/contribute`, data: contributeData });
+      
+      const response = await apiRequest("POST", `/api/pools/${pool.id}/contribute`, contributeData);
+      const data = await response.json();
+      console.log("Contribution response", data);
+      
+      return data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      console.log("Contribution successful", data);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       queryClient.invalidateQueries({ queryKey: ["/api/pools"] });
       queryClient.invalidateQueries({ queryKey: ["/api/feed"] });
       refreshUser();
-      Alert.alert("Joined Pool!", `You contributed $${contribution} to the pool`, [
-        { text: "OK", onPress: () => navigation.goBack() },
-      ]);
+      
+      // Use window.alert for web compatibility
+      if (typeof window !== "undefined" && window.alert) {
+        window.alert(`Joined Pool! You contributed ${formatCurrency(contribution)} to the pool`);
+        navigation.goBack();
+      } else {
+        Alert.alert("Joined Pool!", `You contributed ${formatCurrency(contribution)} to the pool`, [
+          { text: "OK", onPress: () => navigation.goBack() },
+        ]);
+      }
     },
     onError: (error: Error) => {
+      console.error("Contribute to pool error:", error);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Alert.alert("Error", error.message);
+      Alert.alert("Error", error.message || "Failed to contribute to pool");
     },
   });
 
@@ -107,18 +155,18 @@ export default function PoolDetailModal() {
           ) : null}
         </View>
 
-        <View style={[styles.timerCard, { backgroundColor: BrandColors.accent + "20" }]}>
-          <Feather name="clock" size={20} color={BrandColors.accent} />
+        <Card elevation={1} style={[styles.timerCard, { backgroundColor: theme.backgroundSecondary }]}>
+          <Feather name="clock" size={24} color="#FF6B35" />
           <View style={styles.timerInfo}>
-            <ThemedText style={[styles.timerLabel, { color: BrandColors.accent }]}>Closes In</ThemedText>
-            <ThemedText style={[styles.timerValue, { color: BrandColors.accent }]}>{timeRemaining}</ThemedText>
+            <ThemedText style={[styles.timerLabel, { color: theme.textSecondary }]}>Closes In</ThemedText>
+            <ThemedText style={[styles.timerValue, { color: "#FF6B35" }]}>{timeRemaining}</ThemedText>
           </View>
-        </View>
+        </Card>
 
         <Card elevation={2} style={styles.progressCard}>
           <View style={styles.progressHeader}>
             <ThemedText style={styles.progressTitle}>Pool Progress</ThemedText>
-            <ThemedText style={[styles.progressPercent, { color: BrandColors.primary }]}>
+            <ThemedText style={[styles.progressPercent, { color: BrandColors.success }]}>
               {progress.toFixed(0)}%
             </ThemedText>
           </View>
@@ -126,18 +174,18 @@ export default function PoolDetailModal() {
             <View
               style={[
                 styles.progressFill,
-                { backgroundColor: BrandColors.primary, width: `${Math.min(progress, 100)}%` },
+                { backgroundColor: BrandColors.success, width: `${Math.min(progress, 100)}%` },
               ]}
             />
           </View>
           <View style={styles.progressDetails}>
             <View style={styles.progressItem}>
               <ThemedText style={[styles.progressItemLabel, { color: theme.textSecondary }]}>Raised</ThemedText>
-              <ThemedText style={styles.progressItemValue}>${pool.currentAmount.toFixed(0)}</ThemedText>
+              <ThemedText style={styles.progressItemValue}>{formatCurrency(pool.currentAmount, 0)}</ThemedText>
             </View>
             <View style={styles.progressItem}>
               <ThemedText style={[styles.progressItemLabel, { color: theme.textSecondary }]}>Target</ThemedText>
-              <ThemedText style={styles.progressItemValue}>${pool.targetAmount.toFixed(0)}</ThemedText>
+              <ThemedText style={styles.progressItemValue}>{formatCurrency(pool.targetAmount, 0)}</ThemedText>
             </View>
             <View style={styles.progressItem}>
               <ThemedText style={[styles.progressItemLabel, { color: theme.textSecondary }]}>Participants</ThemedText>
@@ -150,14 +198,14 @@ export default function PoolDetailModal() {
           <View style={styles.oddsRow}>
             <View style={styles.oddsItem}>
               <ThemedText style={[styles.oddsLabel, { color: theme.textSecondary }]}>Pool Odds</ThemedText>
-              <ThemedText style={[styles.oddsValue, { color: BrandColors.primary }]}>
+              <ThemedText style={[styles.oddsValue, { color: BrandColors.success }]}>
                 {pool.totalOdds.toFixed(2)}x
               </ThemedText>
             </View>
             <View style={styles.oddsItem}>
               <ThemedText style={[styles.oddsLabel, { color: theme.textSecondary }]}>Potential Pool Win</ThemedText>
-              <ThemedText style={[styles.oddsValue, { color: BrandColors.primary }]}>
-                ${(pool.targetAmount * pool.totalOdds).toFixed(0)}
+              <ThemedText style={[styles.oddsValue, { color: BrandColors.success }]}>
+                {formatCurrency(pool.targetAmount * pool.totalOdds, 0)}
               </ThemedText>
             </View>
           </View>
@@ -169,7 +217,7 @@ export default function PoolDetailModal() {
           <View style={styles.balanceRow}>
             <ThemedText style={[styles.balanceLabel, { color: theme.textSecondary }]}>Your Balance</ThemedText>
             <ThemedText style={[styles.balanceValue, { color: BrandColors.primary }]}>
-              ${user?.walletBalance.toFixed(2) || "0.00"}
+              {formatCurrency(user?.walletBalance || 0)}
             </ThemedText>
           </View>
 
@@ -177,40 +225,59 @@ export default function PoolDetailModal() {
             <TextInput
               style={[styles.input, { backgroundColor: theme.backgroundSecondary, color: theme.text, borderColor: theme.border }]}
               value={contribution}
-              onChangeText={setContribution}
-              placeholder={`Min: $${pool.minContribution}`}
+              onChangeText={(text) => {
+                // Allow only numbers and one decimal point
+                const cleaned = text.replace(/[^0-9.]/g, '');
+                const parts = cleaned.split('.');
+                if (parts.length > 2) return; // Only allow one decimal point
+                if (parts[1] && parts[1].length > 2) return; // Max 2 decimal places
+                setContribution(cleaned);
+              }}
+              placeholder={`Min: ${formatCurrency(pool.minContribution)}`}
               placeholderTextColor={theme.textDisabled}
               keyboardType="decimal-pad"
             />
           </View>
 
+          {quickAmounts.length > 0 && (
           <View style={styles.quickContributions}>
-            {[pool.minContribution, pool.minContribution * 2, pool.minContribution * 5].map((amount) => (
+              {quickAmounts.map((amount, index) => (
               <Pressable
-                key={amount}
-                style={[styles.quickBtn, { backgroundColor: theme.backgroundSecondary }]}
+                  key={index}
+                  style={[
+                    styles.quickBtn, 
+                    { 
+                      backgroundColor: theme.backgroundSecondary,
+                      borderWidth: Math.abs(contributionAmount - amount) < 0.01 ? 1.5 : 0,
+                      borderColor: BrandColors.success,
+                    }
+                  ]}
                 onPress={() => {
                   Haptics.selectionAsync();
-                  setContribution(amount.toString());
+                    setContribution(amount.toFixed(2));
                 }}
               >
-                <ThemedText style={styles.quickBtnText}>${amount}</ThemedText>
+                  <ThemedText style={styles.quickBtnText}>{formatCurrency(amount)}</ThemedText>
               </Pressable>
             ))}
           </View>
+          )}
 
           <View style={styles.sharePreview}>
             <ThemedText style={[styles.shareLabel, { color: theme.textSecondary }]}>
               Your potential share of winnings:
             </ThemedText>
-            <ThemedText style={[styles.shareValue, { color: BrandColors.primary }]}>
-              ${((parseFloat(contribution) || 0) / pool.targetAmount * pool.targetAmount * pool.totalOdds).toFixed(2)}
+            <ThemedText style={[styles.shareValue, { color: BrandColors.success }]}>
+              {formatCurrency(potentialShare)}
             </ThemedText>
           </View>
         </View>
 
         <Button
-          onPress={() => contributeMutation.mutate()}
+          onPress={() => {
+            console.log("Contribute button pressed", { contribution, poolId: pool.id, userId: user?.id });
+            contributeMutation.mutate();
+          }}
           disabled={contributeMutation.isPending || timeRemaining === "Closed"}
           style={[styles.joinButton, { backgroundColor: BrandColors.secondary }]}
         >
@@ -219,7 +286,7 @@ export default function PoolDetailModal() {
           ) : timeRemaining === "Closed" ? (
             "Pool Closed"
           ) : (
-            `Contribute $${contribution}`
+            `Contribute ${formatCurrency(contributionAmount)}`
           )}
         </Button>
       </KeyboardAwareScrollViewCompat>
@@ -248,7 +315,7 @@ const styles = StyleSheet.create({
   timerCard: {
     flexDirection: "row",
     alignItems: "center",
-    padding: Spacing.md,
+    padding: Spacing.lg,
     borderRadius: BorderRadius.md,
     gap: Spacing.md,
     marginBottom: Spacing.lg,
@@ -261,8 +328,9 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   timerValue: {
-    fontSize: 20,
+    fontSize: 24,
     fontWeight: "700",
+    marginTop: 2,
   },
   progressCard: {
     padding: Spacing.lg,
@@ -323,8 +391,9 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   oddsValue: {
-    fontSize: 22,
+    fontSize: 28,
     fontWeight: "700",
+    marginTop: 4,
   },
   contributeSection: {
     marginBottom: Spacing.lg,
@@ -353,7 +422,7 @@ const styles = StyleSheet.create({
     height: Spacing.inputHeight,
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.lg,
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "600",
     textAlign: "center",
     borderWidth: 1,
@@ -366,8 +435,11 @@ const styles = StyleSheet.create({
   quickBtn: {
     flex: 1,
     paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.xs,
     borderRadius: BorderRadius.sm,
     alignItems: "center",
+    justifyContent: "center",
+    minHeight: 40,
   },
   quickBtnText: {
     fontSize: 14,
@@ -382,7 +454,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   shareValue: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: "700",
   },
   joinButton: {

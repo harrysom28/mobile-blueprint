@@ -2,7 +2,7 @@ import React, { useState, useMemo } from "react";
 import { View, StyleSheet, ScrollView, TextInput, Switch, Pressable, ActivityIndicator, Alert } from "react-native";
 import { useHeaderHeight } from "@react-navigation/elements";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import { useNavigation, useRoute, RouteProp, CommonActions } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -17,6 +17,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { Spacing, BorderRadius, BrandColors } from "@/constants/theme";
 import { apiRequest, queryClient } from "@/lib/query-client";
+import { formatCurrency } from "@/utils/currency";
 import type { RootStackParamList } from "@/navigation/RootStackNavigator";
 import type { Match } from "@shared/schema";
 
@@ -31,6 +32,14 @@ export default function BetSlipModal() {
   const { user, refreshUser } = useAuthContext();
 
   const [selections, setSelections] = useState(route.params?.selections || []);
+  const returnToPool = route.params?.returnToPool || false;
+  
+  // Update selections when route params change (for modal navigation)
+  React.useEffect(() => {
+    if (route.params?.selections) {
+      setSelections(route.params.selections);
+    }
+  }, [route.params?.selections]);
   const [stake, setStake] = useState("");
   const [shareToFeed, setShareToFeed] = useState(true);
   const [aiAnalysis, setAiAnalysis] = useState<{ riskScore: number; winRange: string; warnings: string[] } | null>(null);
@@ -80,12 +89,14 @@ export default function BetSlipModal() {
 
   const placeBetMutation = useMutation({
     mutationFn: async () => {
+      console.log("Place bet mutation started", { userId: user?.id, stake, selections: selections.length });
+      
       const stakeNum = parseFloat(stake);
       if (!stakeNum || stakeNum <= 0) throw new Error("Invalid stake");
       if (!user) throw new Error("Not logged in");
       if (stakeNum > user.walletBalance) throw new Error("Insufficient balance");
 
-      const response = await apiRequest("POST", "/api/bets", {
+      const betData = {
         userId: user.id,
         stake: stakeNum,
         totalOdds,
@@ -94,40 +105,79 @@ export default function BetSlipModal() {
         aiRiskScore: aiAnalysis?.riskScore || null,
         aiWinRange: aiAnalysis?.winRange || null,
         legs: selections.map(s => ({
-          matchId: s.match.id,
+          matchId: s.match.id || (s.match as any)._id,
           selection: s.selection,
           odds: s.odds,
         })),
-      });
-      return response.json();
+      };
+      
+      console.log("Sending bet request", betData);
+      
+      const response = await apiRequest("POST", "/api/bets", betData);
+      const data = await response.json();
+      console.log("Bet placement response", data);
+      
+      return data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      console.log("Bet placed successfully", data);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       queryClient.invalidateQueries({ queryKey: ["/api/bets"] });
       queryClient.invalidateQueries({ queryKey: ["/api/feed"] });
       refreshUser();
-      Alert.alert("Bet Placed!", `Your bet of $${stake} has been placed successfully.`, [
-        { text: "OK", onPress: () => navigation.goBack() },
-      ]);
+      
+      // Use window.alert for web compatibility
+      if (typeof window !== "undefined" && window.alert) {
+        window.alert(`Bet Placed! Your bet of ${formatCurrency(stake)} has been placed successfully.`);
+        navigation.goBack();
+      } else {
+        Alert.alert("Bet Placed!", `Your bet of ${formatCurrency(stake)} has been placed successfully.`, [
+          { text: "OK", onPress: () => navigation.goBack() },
+        ]);
+      }
     },
     onError: (error: Error) => {
+      console.error("Place bet error:", error);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Alert.alert("Error", error.message);
+      
+      // Use window.alert for web compatibility
+      if (typeof window !== "undefined" && window.alert) {
+        window.alert(`Error: ${error.message}`);
+      } else {
+        Alert.alert("Error", error.message);
+      }
     },
   });
 
   const handlePlaceBet = () => {
+    console.log("Place bet button pressed", { stake, selections: selections.length, user: user?.id });
+    
     const stakeNum = parseFloat(stake);
     if (!stakeNum || stakeNum <= 0) {
-      Alert.alert("Invalid Stake", "Please enter a valid stake amount");
+      const message = "Please enter a valid stake amount";
+      if (typeof window !== "undefined" && window.alert) {
+        window.alert(`Invalid Stake: ${message}`);
+      } else {
+        Alert.alert("Invalid Stake", message);
+      }
       return;
     }
     if (user && stakeNum > user.walletBalance) {
-      Alert.alert("Insufficient Balance", "You don't have enough balance for this bet");
+      const message = "You don't have enough balance for this bet";
+      if (typeof window !== "undefined" && window.alert) {
+        window.alert(`Insufficient Balance: ${message}`);
+      } else {
+        Alert.alert("Insufficient Balance", message);
+      }
       return;
     }
     if (selections.length === 0) {
-      Alert.alert("No Selections", "Please add at least one selection");
+      const message = "Please add at least one selection";
+      if (typeof window !== "undefined" && window.alert) {
+        window.alert(`No Selections: ${message}`);
+      } else {
+        Alert.alert("No Selections", message);
+      }
       return;
     }
     placeBetMutation.mutate();
@@ -144,7 +194,7 @@ export default function BetSlipModal() {
         <View style={styles.balanceRow}>
           <ThemedText style={[styles.balanceLabel, { color: theme.textSecondary }]}>Balance</ThemedText>
           <ThemedText style={[styles.balanceValue, { color: BrandColors.primary }]}>
-            ${user?.walletBalance.toFixed(2) || "0.00"}
+            {formatCurrency(user?.walletBalance || 0)}
           </ThemedText>
         </View>
 
@@ -156,6 +206,32 @@ export default function BetSlipModal() {
             <ThemedText style={[styles.emptyText, { color: theme.textSecondary }]}>
               No selections added
             </ThemedText>
+            <Button
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                // Close the betslip modal first
+                navigation.goBack();
+                // Navigate to Main with HomeTab selected
+                setTimeout(() => {
+                  const rootNavigator = (navigation as any).getParent();
+                  if (rootNavigator) {
+                    // Use CommonActions to navigate to nested HomeTab
+                    rootNavigator.dispatch(
+                      CommonActions.navigate({
+                        name: "Main",
+                        params: {
+                          screen: "HomeTab",
+                        },
+                      })
+                    );
+                  }
+                }, 100);
+              }}
+              style={[styles.addMatchesButton, { backgroundColor: BrandColors.secondary }]}
+            >
+              <Feather name="plus" size={18} color="#FFFFFF" />
+              <ThemedText style={styles.addMatchesButtonText}>Add Matches</ThemedText>
+            </Button>
           </Card>
         ) : (
           selections.map((s) => (
@@ -203,7 +279,7 @@ export default function BetSlipModal() {
             keyboardType="decimal-pad"
           />
           <View style={styles.quickStakes}>
-            {[10, 25, 50, 100].map((amount) => (
+            {[100, 250, 500, 1000].map((amount) => (
               <Pressable
                 key={amount}
                 style={[styles.quickStakeBtn, { backgroundColor: theme.backgroundSecondary }]}
@@ -212,7 +288,7 @@ export default function BetSlipModal() {
                   setStake(amount.toString());
                 }}
               >
-                <ThemedText style={styles.quickStakeText}>${amount}</ThemedText>
+                <ThemedText style={styles.quickStakeText}>{formatCurrency(amount, 0)}</ThemedText>
               </Pressable>
             ))}
           </View>
@@ -221,7 +297,7 @@ export default function BetSlipModal() {
         <View style={styles.potentialWinRow}>
           <ThemedText style={styles.potentialLabel}>Potential Win</ThemedText>
           <ThemedText style={[styles.potentialValue, { color: BrandColors.primary }]}>
-            ${potentialWin.toFixed(2)}
+            {formatCurrency(potentialWin)}
           </ThemedText>
         </View>
 
@@ -289,6 +365,28 @@ export default function BetSlipModal() {
           />
         </View>
 
+        {returnToPool ? (
+          <Button
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              if (selections.length === 0) {
+                Alert.alert("No Selections", "Please add at least one selection to use for the pool.");
+                return;
+              }
+              // Navigate back to CreatePool with selections by updating route params
+              navigation.navigate("CreatePool", { selections });
+            }}
+            disabled={selections.length === 0}
+            style={[styles.placeBetButton, { backgroundColor: BrandColors.secondary }]}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: Spacing.sm }}>
+              <ThemedText style={{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }}>
+                Use Selections for Pool
+              </ThemedText>
+              <Feather name="arrow-left" size={18} color="#FFFFFF" />
+            </View>
+          </Button>
+        ) : (
         <Button
           onPress={handlePlaceBet}
           disabled={placeBetMutation.isPending || selections.length === 0 || !stake}
@@ -297,9 +395,10 @@ export default function BetSlipModal() {
           {placeBetMutation.isPending ? (
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
-            `Place Bet - $${stake || "0"}`
+            `Place Bet - ${stake ? formatCurrency(stake) : formatCurrency(0)}`
           )}
         </Button>
+        )}
       </KeyboardAwareScrollViewCompat>
     </ThemedView>
   );
@@ -338,6 +437,22 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 14,
+    marginBottom: Spacing.sm,
+  },
+  addMatchesButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: Spacing.sm,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    borderRadius: BorderRadius.md,
+    marginTop: Spacing.sm,
+  },
+  addMatchesButtonText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#FFFFFF",
   },
   selectionCard: {
     padding: Spacing.md,
